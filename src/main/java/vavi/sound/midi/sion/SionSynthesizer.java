@@ -106,6 +106,28 @@ public class SionSynthesizer implements Synthesizer {
     /** the notes of a channel which started a stream, touched by the audio thread only */
     private final int[][] streamNotes = new int[16][128];
 
+    /** the note ons of a key not yet off, touched by the audio thread only */
+    private final int[][] keysOn = new int[16][128];
+
+    /**
+     * A key struck again while it is on takes the place of the note it had, which the midi
+     * module would leave sounding under the new one, as a voice of its own. On the audio thread.
+     */
+    private void noteOn(int channel, int note, int velocity) {
+        if (keysOn[channel][note]++ > 0) {
+            midiModule.noteOff(channel, note, 0);
+        }
+        midiModule.noteOn(channel, note, velocity);
+    }
+
+    /** a key struck more than once goes on until its last note off. on the audio thread */
+    private void noteOff(int channel, int note, int velocity) {
+        if (keysOn[channel][note] > 0 && --keysOn[channel][note] > 0) {
+            return;
+        }
+        midiModule.noteOff(channel, note, velocity);
+    }
+
     /** the listener's volume, universal master volume, 0 ~ 1. touched by the audio thread only */
     private double hostGain = 1;
 
@@ -659,7 +681,7 @@ logger.log(Level.TRACE, "audioLoop STARTED, bufferLength=" + bufferLength + ", o
                                 if (data2 == 0) {
                                     // velocity 0 = note off per MIDI spec
                                     if (!streamNoteOff(channel, data1)) {
-                                        midiModule.noteOff(channel, data1, 0);
+                                        noteOff(channel, data1, 0);
                                     }
                                 } else if (streamNoteOn(channel, data1, data2)) {
 logger.log(Level.TRACE, "[%d] NOTE_ON ch:%d note:%d vel:%d (stream)".formatted(timeStamp, channel, data1, data2));
@@ -669,13 +691,13 @@ logger.log(Level.TRACE, "[%d] NOTE_ON ch:%d note:%d vel:%d (stream)".formatted(t
                                     logger.log(Level.TRACE, "[%d] NOTE_ON ch:%d note:%d vel:%d vol:%d exp:%d prg:%d drm:%d".formatted(
                                         timeStamp, channel, data1, data2, mc.getMasterVolume(), mc.getExpression(), mc.programNumber, mc.drumMode));
                                     }
-                                    midiModule.noteOn(channel, data1, data2);
+                                    noteOn(channel, data1, data2);
                                 }
                             }
                             case ShortMessage.NOTE_OFF -> {
 logger.log(Level.TRACE, "[%d] NOTE_OFF ch: %d, note: %d, vel: %d".formatted(timeStamp, channel, data1, data2));
                                 if (!streamNoteOff(channel, data1)) {
-                                    midiModule.noteOff(channel, data1, data2);
+                                    noteOff(channel, data1, data2);
                                 }
                             }
                             case ShortMessage.PROGRAM_CHANGE -> {
@@ -685,6 +707,10 @@ logger.log(Level.TRACE, "[%d] NOTE_OFF ch: %d, note: %d, vel: %d".formatted(time
                             }
                             case ShortMessage.CONTROL_CHANGE -> {
                                 logger.log(Level.TRACE, "[%d] CC ch:%d cc#%d val:%d".formatted(timeStamp, channel, data1, data2));
+                                if (data1 == 120 || data1 == 123) {
+                                    // all sound off, all notes off
+                                    java.util.Arrays.fill(keysOn[channel], 0);
+                                }
                                 midiModule.controlChange(channel, data1, data2);
                                 bankSelect(channel, data1, data2);
                             }
