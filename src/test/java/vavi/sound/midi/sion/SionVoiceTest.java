@@ -11,6 +11,9 @@ import javax.sound.midi.InvalidMidiDataException;
 import javax.sound.midi.Receiver;
 import javax.sound.midi.ShortMessage;
 
+import org.si.sion.SiONDriver;
+import org.si.sion.sequencer.SiMMLTrack;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -135,5 +138,39 @@ class SionVoiceTest {
         assertEquals(.105, shorter[0], .006);
         assertEquals(.105, longer[0], .006);
         assertEquals(.100, longer[1] - shorter[1], .005);
+    }
+
+    /** a note with event triggers was canceled, both its on and its off */
+    @Test
+    void eventTriggersDoNotCancelNotes() throws Exception {
+        SiONDriver.mutex().getMidiModule().midiChannels[0].setEventTrigger(1, 1, 1);
+        send(ShortMessage.PROGRAM_CHANGE, 0, 16, 0);
+        send(ShortMessage.NOTE_ON, 0, 60, 100);
+        render(.2);
+        double on = rms(render(.2));
+        assertTrue(on > 100, "note on canceled: " + on);
+        send(ShortMessage.NOTE_OFF, 0, 60, 0);
+        render(1);
+        assertTrue(rms(render(.2)) < on * .05, "note off canceled");
+    }
+
+    /** a callback cancels a note by false only */
+    @Test
+    void aCallbackCancelsByFalse() {
+        SiMMLTrack track = SiONDriver.mutex().newUserControlableTrack(100);
+        track.setTrackCallback(t -> false, null);
+        track.keyOn(60, 0, 0);
+        assertEquals(0, rms(render(.2)));
+
+        track.setTrackCallback(t -> true, t -> false);
+        track.keyOn(60, 0, 0);
+        double on = rms(render(.2));
+        assertTrue(on > 100, "silent: " + on);
+        track.keyOff(0, false);
+        assertTrue(track.channel.isNoteOn());
+
+        track.setTrackCallback(null, t -> true);
+        track.keyOff(0, false);
+        assertTrue(!track.channel.isNoteOn());
     }
 }
