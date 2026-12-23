@@ -800,15 +800,15 @@ class WTV extends Initializer {
         _WTV("svmidi.percus5", "SV.TaikoDrm", 3, 40, 36, 28, 28, 8, 4, 0);
         _SVP("svmidi.percus6", "SV.MelodTom", 40, 63, 32, 32, 32, 15, 4, -120, 1);
         _SVP("svmidi.percus7", "SV.Syn.Drum", 41, 63, 32, 32, 32, 15, 4, -120, 1);
-        _SVP("svmidi.percus8", "SV.RevCymbl", 19, 10, 40, 40, 40, 15, 4, 1, 1);
+        _SVP("svmidi.percus8", "SV.RevCymbl", 19, 10, 40, 40, 40, 15, 4, 0, 1);
 
         _WTV("svmidi.se1", "SV.FretNoiz", 10, 40, 36, 28, 28, 8, 4, 4);
         _WTV("svmidi.se2", "SV.BrthNoiz", 17, 40, 36, 28, 28, 8, 4, 4);
-        _percuss("svmidi.se3", "SV.Seashore", 16, 10, 12, 0, 116, 1);
+        _percuss("svmidi.se3", "SV.Seashore", 16, 10, 12, 0, 116, 0);
         _WTV("svmidi.se4", "SV.Tweet", 18, 40, 36, 28, 28, 8, 4, 4);
         _WTV("svmidi.se5", "SV.Telphone", 0, 63, 0, 0, 32, 15, 4, 2);
-        _percuss("svmidi.se6", "SV.Helicptr", 17, 24, 12, 0, 72, 1);
-        _percuss("svmidi.se7", "SV.Applause", 17, 12, 10, 0, 100, 1);
+        _percuss("svmidi.se6", "SV.Helicptr", 17, 24, 12, 0, 72, 0);
+        _percuss("svmidi.se7", "SV.Applause", 17, 12, 10, 0, 100, 0);
         _percuss("svmidi.se8", "SV.Gunshot", 17, 63, 28, 0, 72, 1);
     }
 }

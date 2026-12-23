@@ -149,9 +149,8 @@ public class SionSynthesizer implements Synthesizer {
      * Set the BPM for the internal SiON sequencer.
      * <p>
      * Not needed for this synthesizer to keep time: the Java Sequencer handles tempo, and
-     * {@link #onSpiCallback} turns the time between events into MML ticks with the BPM of
-     * the driver, which then turns them back into samples with that same BPM, so it cancels
-     * out. Changing it only changes the tick the waits are rounded to (1920 a whole note).
+     * {@link #onSpiCallback} fires the events by the position in the stream. Changing it only
+     * changes the tick (1920 a whole note) the events are looked for at.
      * </p>
      *
      * @param bpm beats per minute
@@ -185,11 +184,80 @@ logger.log(Level.DEBUG, "BPM set to " + bpm);
     /** Tracks noteOn timestamps per channel/note for minimum duration enforcement */
     private final long[][] noteOnTimestamps = new long[16][128];
 
-    /** GLOBAL_WAIT event whose length is set by the callback */
-    private MMLEvent spiWaitEvent;
+    /** the frames the pipeline has made, touched by the audio thread only */
+    private long generated;
 
-    /** Fractional MML tick accumulator for sub-buffer timing rounding */
-    private double spiMmlTickError = 0;
+    /**
+     * What is added to the time of an event to get the time in the stream it sounds at, micro
+     * seconds. touched by the audio thread only
+     *
+     * @see #updateDelay()
+     */
+    private long delay;
+
+    /** how long the largest lead of the stream is remembered, at least, micro seconds */
+    private static final long LEAD_WINDOW_MICROS = 4_000_000;
+
+    /** the largest leads of the stream in this window and in the last one, and when this window began */
+    private long lead, lastLead, leadWindowStart;
+
+    /** what is added to the time stamp a sender gave to get the time of {@link #now()} */
+    private long timeStampOffset = Long.MIN_VALUE;
+
+    /** the clock the events are timed by, micro seconds: where a host's rendering is at, or else wall clock */
+    private long now() {
+        return rendering ? getMicrosecondPosition() : System.nanoTime() / 1000;
+    }
+
+    /**
+     * The time of an event by {@link #now()}. The time stamps of a sender may be of a clock of
+     * its own, what counts is the time between them.
+     */
+    private synchronized long eventTime(long timeStamp) {
+        long now = now();
+        if (timeStamp < 0) {
+            return now;
+        }
+        if (timeStampOffset == Long.MIN_VALUE || timeStamp + timeStampOffset < now ||
+                // the sender went forward, it did not send ahead
+                timeStamp + timeStampOffset > now + 1_000_000 && midiEvents.isEmpty()) {
+            timeStampOffset = now - timeStamp;
+        }
+        return timeStamp + timeStampOffset;
+    }
+
+    /** the frames of the stream in micro seconds */
+    private long toMicros(long frames) {
+        return (long) (frames * 1_000_000d / audioFormat.getSampleRate());
+    }
+
+    /**
+     * The line takes the stream in bursts (tens of milliseconds), so the time a buffer is made at
+     * says little about the time it sounds at. Were the events fired as they are found, a burst
+     * would gather those of the time since the last one at its head, and notes would get shorter
+     * or longer by a burst. So they are put into the stream a constant time after they came: the
+     * most the stream has been ahead of the clock, which no event is too late for.
+     */
+    private void updateDelay() {
+        long end = toMicros(generated + driver.getBufferLength());
+        if (rendering) {
+            // the host waits for the samples: a buffer at most is made ahead
+            delay = toMicros(driver.getBufferLength());
+            return;
+        }
+        long now = now();
+        if (generated == 0) {
+            leadWindowStart = now;
+            lead = lastLead = end - now;
+        } else if (now - leadWindowStart > LEAD_WINDOW_MICROS) {
+            // the leads go down when the line ran out, or as the clock of the line is a slower one
+            leadWindowStart = now;
+            lastLead = lead;
+            lead = end - now;
+        }
+        lead = Math.max(lead, end - now);
+        delay = Math.max(lead, lastLead);
+    }
 
     // ----
 
@@ -297,6 +365,8 @@ logger.log(Level.WARNING, "already open: " + hashCode());
             }
         }
 
+        updateDelay();
+
         // run the SiOPM processing pipeline
         driver.module._beginProcess();
         driver.effector._beginProcess();
@@ -304,6 +374,7 @@ logger.log(Level.WARNING, "already open: " + hashCode());
         driver.effector._endProcess();
         driver.module._endProcess();
 
+        generated += driver.getBufferLength();
         chunk = driver.module.getOutput();
     }
 
@@ -341,48 +412,23 @@ logger.log(Level.TRACE, line.getClass().getName());
         seq.initialize();
         seq.appendNewEvent(MMLEvent.REPEAT_ALL, 0, 0);
         seq.appendNewCallback(this::onSpiCallback, 0);
-        spiWaitEvent = seq.appendNewEvent(MMLEvent.GLOBAL_WAIT, 0, 0);
+        seq.appendNewEvent(MMLEvent.GLOBAL_WAIT, 0, 1);
         driver.sequencer.setGlobalSequence(seq);
     }
 
     /**
-     * Global sequence callback: processes MIDI events with sub-buffer timing.
-     * <p>
-     * Events are timestamped (from the Java Sequencer's dispatch time) and
-     * spaced within the buffer using GLOBAL_WAIT. This gives short notes
-     * actual audio duration instead of collapsing to zero when note-on and
-     * note-off fall in the same buffer.
+     * Global sequence callback, called every MML tick (about a millisecond) of the stream:
+     * fires the MIDI events whose time has come, see {@link #updateDelay()}.
      */
     private MMLEvent onSpiCallback(Object data) {
-        TimestampedEvent evt = midiEvents.peek();
-        if (evt == null) {
-            // no events — keep polling with minimal wait
-            spiWaitEvent.length = 1;
-            return null;
-        }
+        // where in the buffer the tracks are
+        int index = driver.sequencer.tracks.getFirst().channel.getBufferIndex();
+        long position = toMicros(generated + index);
 
-        // process all events at the same timestamp
-        long currentTimestamp = evt.microseconds;
-        while (evt != null && evt.microseconds <= currentTimestamp) {
+        TimestampedEvent evt;
+        while ((evt = midiEvents.peek()) != null && evt.microseconds + delay <= position) {
             midiEvents.poll();
             evt.action.run();
-            evt = midiEvents.peek();
-        }
-
-        // calculate wait to next event using timestamp delta
-        if (evt != null) {
-            long deltaMicros = evt.microseconds - currentTimestamp;
-            // convert microseconds to MML ticks:
-            // SiON resolution = 1920 ticks/whole-note, 240 = 60s * 4 beats/whole-note
-            double mmlTicks = deltaMicros * 1920.0 * driver.getBpm() / 240_000_000.0 + spiMmlTickError;
-            int intTicks = (int) mmlTicks;
-            if (intTicks < 1 && deltaMicros > 0) intTicks = 1;
-            spiWaitEvent.length = Math.max(1, intTicks);
-            spiMmlTickError = mmlTicks - spiWaitEvent.length;
-        } else {
-            // no more events — minimal wait, keep polling
-            spiWaitEvent.length = 1;
-            spiMmlTickError = 0;
         }
 
         return null;
@@ -644,10 +690,7 @@ logger.log(Level.TRACE, "audioLoop STARTED, bufferLength=" + bufferLength + ", o
         public void send(MidiMessage message, long timeStamp) {
             if (!isOpen) throw new IllegalStateException("Receiver is not open");
 
-            // use Sequencer's timestamp if available, otherwise, when a host is pulling the
-            // samples, where its rendering is at, and else capture wall clock
-            long eventMicros = timeStamp >= 0 ? timeStamp :
-                    rendering ? getMicrosecondPosition() : System.nanoTime() / 1000;
+            long eventMicros = eventTime(timeStamp);
 
             // enforce minimum note duration: push noteOff forward if too close to noteOn
             if (message instanceof ShortMessage sm) {

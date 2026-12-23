@@ -192,25 +192,28 @@ public class SiMMLVoice {
     /** update track's voice paramters */
     public SiMMLTrack updateTrackVoice(SiMMLTrack track) {
         // synthesizer modules
+        // [vavi] toneNum must be MIN_VALUE (the default of the original) not to select a tone: 0 makes the
+        // track remember tone 0, which SiMMLTrack._keyOn() selects over the wave data of this voice
+        // when the track played a voice with an envelop (a drum with a sweep) before.
         switch (moduleType) {
             case 6:  // Registered FM voice (%6)
-                track.setChannelModuleType(6, channelNum, 0);
+                track.setChannelModuleType(6, channelNum, Integer.MIN_VALUE);
                 break;
             case 11: // PMS Guitar (%11)
-                track.setChannelModuleType(11, 1, 0);
-                track.channel.setSiOPMChannelParam(channelParam, false, false);
+                track.setChannelModuleType(11, 1, Integer.MIN_VALUE);
+                track.channel.setSiOPMChannelParam(channelParam, false, true);
                 track.channel.setAllReleaseRate(pmsTension);
                 if (getIsPCMVoice()) track.channel.setWaveData(waveData);
                 break;
             default: // other sound modules
                 if (waveData != null) {
                     // voice with wave data
-                    track.setChannelModuleType(waveData.moduleType, -1, 0);
-                    track.channel.setSiOPMChannelParam(channelParam, updateVolumes, false);
+                    track.setChannelModuleType(waveData.moduleType, -1, Integer.MIN_VALUE);
+                    track.channel.setSiOPMChannelParam(channelParam, updateVolumes, true);
                     track.channel.setWaveData(waveData);
                 } else {
                     track.setChannelModuleType(moduleType, channelNum, toneNum);
-                    track.channel.setSiOPMChannelParam(channelParam, updateVolumes, false);
+                    track.channel.setSiOPMChannelParam(channelParam, updateVolumes, true);
                 }
                 break;
         }
