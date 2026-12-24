@@ -32,7 +32,8 @@ public class SiONVoice extends SiMMLVoice implements ISiOPMWaveInterface {
         initialize();
         this.moduleType = moduleType;
         this.channelNum = channelNum;
-        setModuleType(moduleType, channelNum, 0);
+        // [vavi] toneNum must be -1 (the default of the original): 0 makes the wave tone 0, a sine, whatever channelNum is
+        setModuleType(moduleType, channelNum, -1);
         channelParam.operatorParam[0].ar = ar;
         channelParam.operatorParam[0].rr = rr;
         pitchShift = dt;

@@ -1140,7 +1140,7 @@ public class SiMMLTrack {
     private void _keyOn() {
         // callback
         if (_callbackBeforeNoteOn != null) {
-            if (_callbackBeforeNoteOn.apply(this) != null) return;
+            if (Boolean.FALSE.equals(_callbackBeforeNoteOn.apply(this))) return; // canceled
         }
 
         // change pitch
@@ -1191,7 +1191,7 @@ public class SiMMLTrack {
     private void _keyOff() {
         // callback
         if (_callbackBeforeNoteOff != null) {
-            if (_callbackBeforeNoteOff.apply(this) != null) return;
+            if (Boolean.FALSE.equals(_callbackBeforeNoteOff.apply(this))) return; // canceled
         }
 
         // note off
